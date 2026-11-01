@@ -1,6 +1,8 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/printk.h>
+#include <linux/fs.h>
+#include <linux/fs_context.h>
 
 #define MODULE_NAME "vtfs"
 
@@ -11,12 +13,78 @@ MODULE_DESCRIPTION("A simple FS kernel module");
 
 #define LOG(fmt, ...) pr_info("[" MODULE_NAME "]: " fmt, ##__VA_ARGS__)
 
+
+
+
+
+static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode* dir, umode_t mode, int i_ino) {
+  struct inode *inode = new_inode(sb);
+  if (inode != NULL){
+    inode_init_owner(&nop_mnt_idmap,inode,dir,mode); // как же классно что сигнатура отличается от того что в задании, и мне нужно рыться в исходниках
+    // т.к мы создаём корень у нас нет родителя, и dir у нас null
+    // nop_mnt_idmap как я понил мапит UID, наприммер в докере, к UID на основной системе 1:1. Это поле нужно для того, чтобы если кто-то хакнул контейнер, он не получил доступ к самой машине.
+    inode -> i_ino = i_ino; // ino это номер inode, в задани это 1000
+  }
+
+  return inode;
+};
+
+static int vtfs_fill_super(struct super_block *sb, struct fs_context *vtfs_fs_context)
+{
+  struct inode* inode = vtfs_get_inode(sb, NULL, S_IFDIR | 0777, 1000); // S_IFDIR это константа указывающая на то что это директория, и ещё мы даём полные права на использование 777
+  sb -> s_root = d_make_root(inode); // создаём и присваиваем корень суперблоку
+  if (sb -> s_root == NULL){
+    return -ENOMEM; // это out of memory
+  }
+  printk(KERN_INFO "return 0\n");
+  return 0;
+}
+
+// создаём дерево через хелпер
+static int vtfs_get_tree(struct fs_context* vtfs_fs_context)
+{
+  return get_tree_nodev(vtfs_fs_context, vtfs_fill_super);
+}
+
+
+// это список возможных операций, я никаких кроме заполнения дерева не знаю
+struct fs_context_operations vtfs_context_operations = {
+  .get_tree = vtfs_get_tree,
+};
+
+// заполняем контекст, по сути это пока только один колл бек для создания корня
+static int vtfs_init_fs_context (struct fs_context* vtfs_fs_context)
+{
+  vtfs_fs_context -> ops = &vtfs_context_operations;
+  return 0;
+}
+
+
+static void vtfs_kill_sb(struct super_block *sb)
+{
+  kill_anon_super(sb);
+  printk(KERN_INFO "Killed super block");
+}
+
+// тут мы заполняем название и контекст для будущего суперблока
+struct file_system_type vtfs_fs_type = {
+  .name = "vtfs",
+  .init_fs_context = vtfs_init_fs_context,
+  .kill_sb = vtfs_kill_sb,
+};
+
 static int __init vtfs_init(void) {
+  int ret = register_filesystem(&vtfs_fs_type);
+  if (ret != 0){
+    LOG("Failed to register file system: %d\n", ret);
+    return ret;
+  }
   LOG("VTFS joined the kernel\n");
   return 0;
 }
 
 static void __exit vtfs_exit(void) {
+  unregister_filesystem(&vtfs_fs_type);
   LOG("VTFS left the kernel\n");
 }
 
