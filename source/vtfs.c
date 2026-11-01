@@ -17,6 +17,59 @@ MODULE_DESCRIPTION("A simple FS kernel module");
 
 
 
+static struct dentry* vtfs_lookup(struct inode* parent_inode, struct dentry* child_dentry, unsigned int flags){
+  return NULL;
+}
+
+struct inode_operations vtfs_i_op = {
+  .lookup = vtfs_lookup,
+};
+
+static int vtfs_iterate(struct file* flip, struct dir_context* ctx){
+  char fsname[128];
+  struct dentry* dentry = flip->f_path.dentry;
+  struct inode* inode = dentry->d_inode;
+  unsigned long offset = ctx->pos;
+  int stored = 0;
+  ino_t ino = inode->i_ino;
+  unsigned char ftype;
+  ino_t dino;
+  while (true){
+    if(ino == 1000){
+      if (offset == 0){
+        strcpy(fsname,".");
+        ftype = DT_DIR;
+        dino = ino;
+
+      } else if (offset == 1){
+        strcpy(fsname, "..");
+        ftype = DT_DIR;
+        dino = dentry->d_parent->d_inode->i_ino;
+
+      } else if (offset == 2){
+        strcpy(fsname,"test.txt");
+        ftype = DT_REG;
+        dino = 101;
+
+      }else{
+        return stored;
+      }
+      if (!dir_emit(ctx,fsname,strlen(fsname),dino, ftype)){
+        return 0;
+      }
+      offset +=1 ;
+      ctx->pos += 1;
+    }
+    else{
+      return 0;
+    }
+  }
+}
+struct file_operations vtfs_i_fop = {
+ .iterate_shared = vtfs_iterate,
+};
+
+
 static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode* dir, umode_t mode, int i_ino) {
   struct inode *inode = new_inode(sb);
   if (inode != NULL){
@@ -24,6 +77,9 @@ static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode*
     // т.к мы создаём корень у нас нет родителя, и dir у нас null
     // nop_mnt_idmap как я понил мапит UID, наприммер в докере, к UID на основной системе 1:1. Это поле нужно для того, чтобы если кто-то хакнул контейнер, он не получил доступ к самой машине.
     inode -> i_ino = i_ino; // ino это номер inode, в задани это 1000
+    inode -> i_op = &vtfs_i_op;
+    inode -> i_fop = &vtfs_i_fop;
+
   }
 
   return inode;
