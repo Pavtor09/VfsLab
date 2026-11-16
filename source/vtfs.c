@@ -3,6 +3,8 @@
 #include <linux/printk.h>
 #include <linux/fs.h>
 #include <linux/fs_context.h>
+#include <linux/dcache.h>
+
 
 #define MODULE_NAME "vtfs"
 
@@ -13,18 +15,30 @@ MODULE_DESCRIPTION("A simple FS kernel module");
 
 #define LOG(fmt, ...) pr_info("[" MODULE_NAME "]: " fmt, ##__VA_ARGS__)
 
+static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode* dir, umode_t mode, int i_ino);
 
 
 
+
+//позволяет сопоставлять файлы с их inode
 
 static struct dentry* vtfs_lookup(struct inode* parent_inode, struct dentry* child_dentry, unsigned int flags){
+//пока просто сгенерим inode
+  const char *name = child_dentry -> d_name.name;
+  if (parent_inode->i_ino == 1000 && !strcmp(name ,"test.txt")){
+    d_add(child_dentry, vtfs_get_inode(parent_inode->i_sb,parent_inode,S_IFREG | 0777, 1001)); // присваиваем inode 1001 к фейковому файлу и кэшируем (d_add сам присваивает inode к child_dentry)
+  }
+
   return NULL;
 }
 
+// операции с inode
+// пока только находить inode
 struct inode_operations vtfs_i_op = {
   .lookup = vtfs_lookup,
 };
 
+//вывод файлов
 static int vtfs_iterate(struct file* flip, struct dir_context* ctx){
   char fsname[128];
   struct dentry* dentry = flip->f_path.dentry;
@@ -49,7 +63,7 @@ static int vtfs_iterate(struct file* flip, struct dir_context* ctx){
       } else if (offset == 2){
         strcpy(fsname,"test.txt");
         ftype = DT_REG;
-        dino = 101;
+        dino = 1001;
 
       }else{
         return stored;
@@ -65,6 +79,8 @@ static int vtfs_iterate(struct file* flip, struct dir_context* ctx){
     }
   }
 }
+
+//операции с файлами
 struct file_operations vtfs_i_fop = {
  .iterate_shared = vtfs_iterate,
 };
@@ -74,7 +90,7 @@ static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode*
   struct inode *inode = new_inode(sb);
   if (inode != NULL){
     inode_init_owner(&nop_mnt_idmap,inode,dir,mode); // как же классно что сигнатура отличается от того что в задании, и мне нужно рыться в исходниках
-    // т.к мы создаём корень у нас нет родителя, и dir у нас null
+    // когда мы создаём корень у нас нет родителя, и dir у нас null
     // nop_mnt_idmap как я понил мапит UID, наприммер в докере, к UID на основной системе 1:1. Это поле нужно для того, чтобы если кто-то хакнул контейнер, он не получил доступ к самой машине.
     inode -> i_ino = i_ino; // ino это номер inode, в задани это 1000
     inode -> i_op = &vtfs_i_op;
