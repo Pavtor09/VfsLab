@@ -1,4 +1,5 @@
-obj-m += source/vtfs.o
+obj-m += vtfs.o
+vtfs-y := source/vtfs.o source/ram_storage.o
 
 PWD := $(CURDIR) 
 KDIR = /lib/modules/`uname -r`/build
