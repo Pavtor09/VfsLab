@@ -397,7 +397,51 @@ int vtfs_storage_get_links(ino_t ino){
 
 }
 
-//int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target){}
+int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target){
+    struct vtfs_inode *parent_inode, *target_inode;
+    struct vtfs_treenod *node;
+
+    parent_inode = xa_load(&vtfs_store.inodes, parent);
+    if (!parent_inode){
+        return -ENOENT; // родителя не существует (файл не найден)
+    }
+    target_inode = xa_load(&vtfs_store.inodes, target);
+    if (!target_inode){
+        return -ENOENT;
+    }
+    if (!S_ISREG(target_inode->mode)){
+        return -EPERM;
+    }
+
+    if (!S_ISDIR(parent_inode->mode)){
+        return -ENOTDIR; // родитель не директория
+    }
+    struct vtfs_treenod* tmp;
+    list_for_each_entry(tmp, &parent_inode->children,sibling){
+        if (!strcmp(tmp->name, name))
+        {
+            return -EEXIST;
+        }
+    }
+
+
+
+    node = kzalloc(sizeof(*node), GFP_KERNEL);
+    if (!node) {
+        return -ENOMEM;
+    }
+
+    strscpy(node->name, name, sizeof(node->name));
+    node->ino = target;
+    INIT_LIST_HEAD(&node->sibling);
+    list_add_tail(&node->sibling, &parent_inode->children);
+    target_inode->links++;
+    return 0;
+
+}
+
+
+
 
 
 

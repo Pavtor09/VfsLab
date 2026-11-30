@@ -52,6 +52,22 @@ static int vtfs_setattr(struct mnt_idmap *idmap, struct dentry* dentry, struct i
   return 0;
 }
 
+//19 ссылки
+static int vtfs_link(struct dentry * old_dentry ,struct inode * new_dir ,struct dentry * new_dentry){
+  struct inode* inode = d_inode(old_dentry);
+  char name[VTFS_NAME_MAX];
+  strscpy(name,(const char*)new_dentry->d_name.name,VTFS_NAME_MAX);
+  int err;
+  err = vtfs_storage_link(new_dir->i_ino,name,inode->i_ino);
+  if (err){
+    return err;
+  }
+  inc_nlink(inode);
+  ihold(inode);
+  d_instantiate(new_dentry, inode);
+  return 0;
+}
+
 //9. позволяет сопоставлять файлы с их inode
 
 static struct dentry* vtfs_lookup(struct inode* parent_inode, struct dentry* child_dentry, unsigned int flags){
@@ -153,6 +169,7 @@ struct inode_operations vtfs_i_op = {
   .mkdir = vtfs_mkdir,
   .rmdir = vtfs_rmdir,
   .setattr = vtfs_setattr,
+  .link = vtfs_link,
 };
 
 
