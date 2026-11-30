@@ -13,7 +13,7 @@
 #include <linux/dcache.h>
 #include <linux/list.h>
 #include <linux/slab.h>
-
+#include <linux/uaccess.h>
 
 
 #define MODULE_NAME "vtfs"
@@ -34,6 +34,23 @@ static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode*
 
 
 
+//18 проверка прав и изменение метаданных
+static int vtfs_setattr(struct mnt_idmap *idmap, struct dentry* dentry, struct iattr *attr){
+  int err = setattr_prepare(idmap,dentry,attr);
+  if (err){
+    return err;
+  }
+  if (attr->ia_valid & ATTR_SIZE){
+    err = vtfs_storage_truncate(dentry->d_inode->i_ino,attr->ia_size);
+    if (err){
+      return err;
+    }
+    i_size_write(dentry->d_inode,attr->ia_size);
+  }
+  setattr_copy(idmap,dentry->d_inode,attr);
+  mark_inode_dirty(dentry->d_inode);
+  return 0;
+}
 
 //9. позволяет сопоставлять файлы с их inode
 
@@ -43,6 +60,7 @@ static struct dentry* vtfs_lookup(struct inode* parent_inode, struct dentry* chi
   ino_t ino;
   umode_t mode;
   struct inode* inode;
+
   int err = vtfs_storage_lookup(parent_inode->i_ino,name,&ino, &mode);
   if (err == -ENOENT){
       return NULL;
@@ -64,7 +82,7 @@ static int vtfs_create(struct mnt_idmap* idmap,struct inode* parent_inode, struc
   int err;
   char name[VTFS_NAME_MAX];
   strscpy(name,(const char*) child_dentry->d_name.name,VTFS_NAME_MAX);
-  err = vtfs_ram_create(parent_inode->i_ino,name, S_IFREG | mode ,&next_ino);
+  err = vtfs_storage_create(parent_inode->i_ino,name, S_IFREG | mode ,&next_ino);
   if (err){
     return err;
   }
@@ -97,7 +115,7 @@ static struct dentry* vtfs_mkdir(struct mnt_idmap* map, struct inode* inode,stru
   int err;
   char name[VTFS_NAME_MAX];
   strscpy(name,(const char*) dentry->d_name.name,VTFS_NAME_MAX);
-  err = vtfs_ram_create(inode->i_ino,name,S_IFDIR | mode, &dir_ino);
+  err = vtfs_storage_create(inode->i_ino,name,S_IFDIR | mode, &dir_ino);
   if (err){
     return ERR_PTR(err);
   }
@@ -134,6 +152,7 @@ struct inode_operations vtfs_i_op = {
   .unlink = vtfs_unlink,
   .mkdir = vtfs_mkdir,
   .rmdir = vtfs_rmdir,
+  .setattr = vtfs_setattr,
 };
 
 
@@ -169,13 +188,64 @@ static int vtfs_iterate(struct file* flip, struct dir_context* ctx){
 
 //16 чтение
 static ssize_t vtfs_read(struct file * flip, char __user * usr, size_t size, loff_t * pos){
-return 0;
+  struct inode* inode = file_inode(flip);
+  ino_t ino = inode->i_ino;
+  ssize_t res;
+  char* buff;
+  size_t err;
+  buff = kmalloc(size,GFP_KERNEL);
+  if (!buff){
+    kfree(buff);
+    return -ENOMEM;
+  }
+  res = vtfs_storage_read(ino,*pos,buff,size);
+  if (res < 0){
+    kfree(buff);
+    return res;
+  }
+  err = copy_to_user(usr,buff,res);
+  if (err > 0){
+    kfree(buff);
+    return -EFAULT;
+  }
+  kfree(buff);
+  *pos += res;
+  return res;
 }
 
 //17 запись
 static ssize_t vtfs_write (struct file * flip, const char __user * usr, size_t size, loff_t * pos){
-  return 0;
+  struct inode* inode;
+  inode = file_inode(flip);
+  ino_t ino = inode->i_ino;
+  if (*pos < 0){
+    return -EINVAL;
+  }
+  ssize_t offset = (flip->f_flags & O_APPEND) ? i_size_read(inode) : *pos;
+  char* buff;
+  buff = kmalloc(size,GFP_KERNEL);
+  if(!buff){
+    kfree(buff);
+    return -ENOMEM;
+  }
+  ssize_t err = copy_from_user(buff, usr, size);
+  if (err > 0){
+    kfree(buff);
+    return -EFAULT;
+  }
+  ssize_t res = vtfs_storage_write(ino,offset,buff,size);
+  if (res < 0){
+    kfree(buff);
+    return res;
+  }
+  kfree(buff);
+  *pos = offset + res;
+  if (*pos > i_size_read(inode)){
+    i_size_write(inode,*pos);
+  }
+  return res;
 }
+
 
 //12. операции с файлами
 struct file_operations vtfs_i_reg_fop = {
@@ -189,20 +259,31 @@ struct file_operations vtfs_i_dir_fop = {
 
 // 7. создание inode
 static struct inode* vtfs_get_inode( struct super_block* sb, const struct inode* dir, umode_t mode, ino_t i_ino) {
-  struct inode *inode = new_inode(sb);
-  if (inode != NULL){
-    inode_init_owner(&nop_mnt_idmap,inode,dir,mode); // как же классно что сигнатура отличается от того что в задании, и мне нужно рыться в исходниках
+  struct inode *inode = iget_locked(sb,i_ino);
+  if (!inode){
+  return NULL;
+  }
+  if(inode_state_read_once(inode) & I_NEW){
+    inode_init_owner(&nop_mnt_idmap,inode,dir,mode);
     // когда мы создаём корень у нас нет родителя, и dir у нас null
     // nop_mnt_idmap как я понил мапит UID, наприммер в докере, к UID на основной системе 1:1. Это поле нужно для того, чтобы если кто-то хакнул контейнер, он не получил доступ к самой машине.
-    inode -> i_ino = i_ino; // ino это номер inode, в задани это 1000
+    inode -> i_size = vtfs_storage_size(i_ino);
+    if (S_ISDIR(mode)){
+      set_nlink(inode,2);
+    }else{
+      set_nlink(inode,vtfs_storage_get_links(i_ino));
+    }
+    inode -> i_ino = i_ino; // ino это номер inode
     inode -> i_op = &vtfs_i_op;
     if (S_ISDIR(mode)){
     inode -> i_fop = &vtfs_i_dir_fop;
     }else{
       inode -> i_fop = &vtfs_i_reg_fop;
     }
-
+    unlock_new_inode(inode);
   }
+
+
 
   return inode;
 };

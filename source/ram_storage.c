@@ -68,7 +68,7 @@ int vtfs_storage_create_root(ino_t* out_root_ino){
 };
 
 //создание файла или директории
-int vtfs_ram_create(ino_t parent, const char* name, umode_t mode, ino_t* out_ino){
+int vtfs_storage_create(ino_t parent, const char* name, umode_t mode, ino_t* out_ino){
     struct vtfs_inode *parent_inode, *inode;
     struct vtfs_treenod *node;
     int err;
@@ -177,7 +177,7 @@ int vtfs_storage_child_at(ino_t dir, loff_t pos, char name[VTFS_NAME_MAX], ino_t
     return -ENOENT;
 };
 
-//удаление файла и освобожение памяти
+//удаление файла
 int vtfs_storage_unlink(ino_t parent, char name[VTFS_NAME_MAX]){
     struct vtfs_inode* inode, *deletable;
     inode = xa_load(&vtfs_store.inodes,parent);
@@ -256,8 +256,6 @@ return -ENOENT;
 }
 
 //удаление всего
-
-
 void vtfs_storage_destroy(void){
     struct vtfs_inode *inode;
     ino_t index;
@@ -280,12 +278,126 @@ void vtfs_storage_destroy(void){
     vtfs_store.next_ino = 1000;
 }
 
+//чтение
+ssize_t vtfs_storage_read(ino_t ino, loff_t pos, char* buff, size_t len){
+    struct vtfs_inode* inode;
+    if (pos < 0){
+        return -EINVAL;
+    }
+    inode = xa_load(&vtfs_store.inodes,ino);
+    if (!inode){
+        return -ENOENT;
+    }
+    if (S_ISDIR(inode->mode)){
+        return -EISDIR;
+    }
+    if (pos >= inode->size || len == 0|| inode-> size == 0){
+        return 0;
+    }
+    size_t available = inode->size - pos;
+    size_t n = (len > available) ? available : len;
+    memcpy(buff, inode->data + (size_t)pos, n);
+    return n;
+}
+
+//запись
+ssize_t vtfs_storage_write(ino_t ino, loff_t pos, const char* buff, size_t len){
+    struct vtfs_inode* inode;
+    inode = xa_load(&vtfs_store.inodes, ino);
+    if(!inode){
+        return -ENOENT;
+    }
+    if(S_ISDIR(inode->mode)){
+        return -EISDIR;
+    }
+    if(pos < 0){
+        return -EINVAL;
+    }
+    if (len == 0){
+        return 0;
+    }
+    if (len+pos > inode->capacity){
+        size_t new_capacity = (inode->capacity*2 > len+pos) ? inode->capacity*2 : len+pos + (inode->capacity > 0 ? inode->capacity : len);
+        char* tmp = krealloc(inode->data,new_capacity,GFP_KERNEL);
+        if (!tmp){
+           return -ENOMEM;
+        }
+        inode->data = tmp;
+        inode->capacity = new_capacity;
+    }
+    if (pos > inode->size){
+        //дыру занулить
+        memset(inode->data + inode->size, 0, pos-inode->size);
+    }
+    memcpy(inode->data+pos,buff,len);
+    inode-> size = (inode->size > (pos+len)) ? inode->size : (pos+len);
+
+
+    return len;
+}
+
+
+int vtfs_storage_truncate(ino_t ino, loff_t new_size){
+    struct vtfs_inode* inode;
+    if(new_size < 0){
+        return -EINVAL;
+    }
+    inode = xa_load(&vtfs_store.inodes, ino);
+    if (!inode){
+        return -ENOENT;
+    }
+    if (!S_ISREG(inode->mode)){
+        return -EINVAL;
+    }
+    if(new_size > inode->capacity){
+        char* tmp = krealloc(inode->data,new_size, GFP_KERNEL);
+        if(!tmp){
+            return -ENOMEM;
+        }
+        inode->capacity = new_size;
+        inode->data = tmp;
+    }
+    if (new_size > inode->size){
+        memset(inode->data + inode->size,0,new_size-inode->size);
+        inode->size = new_size;
+    }
+    if (new_size < inode->size){
+
+        char* tmp = krealloc(inode->data,new_size, GFP_KERNEL);
+        if (!tmp){
+            return -ENOMEM;
+        }
+        inode->capacity = new_size;
+        inode->data = tmp;
+        inode->size = new_size;
+    }
+    return 0;
+}
+
+//геттер размера файла
+size_t vtfs_storage_size(ino_t ino){
+    struct vtfs_inode* inode;
+    inode = xa_load(&vtfs_store.inodes, ino);
+    if (inode){
+        return inode->size;
+    }
+    return 0;
+}
 
 
 
+//геттер ссылок
+int vtfs_storage_get_links(ino_t ino){
+    struct vtfs_inode* inode;
+    inode = xa_load(&vtfs_store.inodes,ino);
+    if(!inode){
+        return 0;
+    }
+    return inode->links;
 
+}
 
-
+//int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target){}
 
 
 
