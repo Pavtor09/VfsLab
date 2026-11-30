@@ -13,11 +13,7 @@ struct vtfs_inode;
 int vtfs_storage_create_root(ino_t *out_root_ino);
 
 int vtfs_storage_create(ino_t parent, const char* name, umode_t mode,ino_t* out_ino);
-void vtfs_storage_destroy_tree(struct vtfs_treenod* root);
 
-ino_t vtfs_get_ino(const struct vtfs_treenod* node);
-
-umode_t vtfs_node_get_mode(const struct vtfs_treenod *node);
 
 int vtfs_storage_lookup(ino_t parent, const char *name, ino_t *out_ino, umode_t *out_mode);
 
@@ -33,5 +29,5 @@ int vtfs_storage_truncate(ino_t ino, loff_t new_size);
 size_t vtfs_storage_size(ino_t ino);
 int vtfs_storage_get_links(ino_t ino);
 int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target);
-
+int vtfs_storage_chmod(ino_t ino,umode_t mode);
 #endif

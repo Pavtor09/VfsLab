@@ -47,6 +47,13 @@ static int vtfs_setattr(struct mnt_idmap *idmap, struct dentry* dentry, struct i
     }
     i_size_write(dentry->d_inode,attr->ia_size);
   }
+  if (attr->ia_valid & ATTR_MODE){
+    err = vtfs_storage_chmod(dentry->d_inode->i_ino,attr->ia_mode);
+    if (err){
+      return err;
+    }
+  }
+
   setattr_copy(idmap,dentry->d_inode,attr);
   mark_inode_dirty(dentry->d_inode);
   return 0;

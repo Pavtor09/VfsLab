@@ -396,7 +396,7 @@ int vtfs_storage_get_links(ino_t ino){
     return inode->links;
 
 }
-
+ //ссылки
 int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target){
     struct vtfs_inode *parent_inode, *target_inode;
     struct vtfs_treenod *node;
@@ -438,6 +438,18 @@ int vtfs_storage_link(ino_t parent, char name[VTFS_NAME_MAX],ino_t target){
     target_inode->links++;
     return 0;
 
+}
+
+//права
+int vtfs_storage_chmod(ino_t ino,umode_t mode){
+
+    struct vtfs_inode* inode;
+    inode = xa_load(&vtfs_store.inodes,ino);
+    if (!inode){
+        return -ENOENT;
+    }
+    inode->mode = (inode->mode & S_IFMT) | (mode & S_IALLUGO);
+    return 0;
 }
 
 
